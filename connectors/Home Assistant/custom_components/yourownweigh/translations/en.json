@@ -1,0 +1,68 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to YourOwnWeigh",
+        "description": "Enter the address of your YourOwnWeigh server and its Sync API password (YourOwnWeigh: Settings, Sync API Password). Home Assistant only reads from the server.",
+        "data": {
+          "url": "Server address",
+          "password": "Sync API password",
+          "verify_ssl": "Verify the server's certificate"
+        },
+        "data_description": {
+          "url": "For example https://192.168.1.50. It must be reachable from Home Assistant.",
+          "verify_ssl": "Turn off for a server that uses a private or self-signed certificate."
+        }
+      },
+      "reauth_confirm": {
+        "title": "YourOwnWeigh password changed",
+        "description": "The server rejected the saved Sync API password.",
+        "data": {
+          "password": "Sync API password"
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "Enter an address starting with http:// or https://",
+      "invalid_auth": "The server rejected that password.",
+      "cannot_connect": "Could not reach a YourOwnWeigh server at that address.",
+      "unsupported_server": "This YourOwnWeigh server is too old to list its users. Update it and try again."
+    },
+    "abort": {
+      "already_configured": "This server is already set up.",
+      "reauth_successful": "Password updated."
+    },
+    "create_entry": {
+      "default": "Home Assistant now checks the server every few minutes. For readings to appear seconds after a weigh-in, paste this address into YourOwnWeigh under Settings, Reading Webhook:\n\n`{webhook_url}`\n\nYou can see it again under Configure."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "YourOwnWeigh",
+        "description": "Reading Webhook address for YourOwnWeigh (Settings, Reading Webhook), so new readings arrive at once:\n\n`{webhook_url}`",
+        "data": {
+          "scan_interval": "Seconds between checks"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "weight_kg": { "name": "Weight" },
+      "fat_mass_kg": { "name": "Fat mass" },
+      "fat_ratio_pct": { "name": "Body fat" },
+      "fat_free_mass_kg": { "name": "Fat-free mass" },
+      "muscle_mass_kg": { "name": "Muscle mass" },
+      "water_mass_kg": { "name": "Water mass" },
+      "bone_mass_kg": { "name": "Bone mass" },
+      "heart_rate_bpm": { "name": "Heart rate" },
+      "visceral_fat_index": { "name": "Visceral fat index" },
+      "basal_metabolic_rate_kcal": { "name": "Basal metabolic rate" },
+      "metabolic_age_years": { "name": "Metabolic age" },
+      "pulse_wave_velocity_mps": { "name": "Pulse wave velocity" },
+      "vascular_age_years": { "name": "Vascular age" },
+      "last_measured": { "name": "Last measured" }
+    }
+  }
+}

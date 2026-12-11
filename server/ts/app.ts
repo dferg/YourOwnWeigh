@@ -1,10 +1,5 @@
 /** One HTTP application for Cloudflare Workers and the local Node listener. */
-import {
-  metricValue,
-  namedMetrics,
-  observedMetrics,
-  storedMeasures,
-} from "./metrics.ts";
+import { metricValue, observedMetrics } from "./metrics.ts";
 import { refreshRecognitionWeight } from "./recognition.ts";
 import { exportBackup, stageBackup, commitBackup } from "./backup.ts";
 import {
@@ -33,6 +28,17 @@ import {
   screenIds,
 } from "./scale_api.ts";
 import {
+  WEBHOOK_LAST_SETTING,
+  WEBHOOK_URL_SETTING,
+  parseWebhookResult,
+  queueReadingWebhook,
+  readingJson,
+  sendTestWebhook,
+  webhookUrl,
+  type WebhookEnv,
+} from "./webhooks.ts";
+import { registerDevice, removeDevices, validDevice } from "./push.ts";
+import {
   dashboardPage,
   escapeHtml,
   layout,
@@ -56,6 +62,12 @@ export interface AppEnv {
   YOW_BOOTSTRAP_TOKEN?: string;
   captureWithings?: (scale: Row) => Promise<string>;
   lookupFirmwareOffer?: (identity: Row) => Promise<Row>;
+  /** Keeps reading-webhook deliveries alive after the response (Workers). */
+  waitUntil?: WebhookEnv["waitUntil"];
+  webhookFetch?: WebhookEnv["webhookFetch"];
+  /** Optional Apple push wake-up for native Readings API clients. */
+  apns?: WebhookEnv["apns"];
+  apnsSend?: WebhookEnv["apnsSend"];
 }
 const SCALE_PATHS = new Set([
   "/once",
@@ -973,6 +985,32 @@ async function resolveApiUser(
     );
   return matches[0] ?? json({ error: "Unknown user" }, 404);
 }
+async function pushDeviceApi(
+  env: AppEnv,
+  request: Request,
+  userRef: string,
+  token: string,
+): Promise<Response> {
+  const db = env.DB;
+  if (!(await readingsAuthorized(db, request))) return readingsUnauthorized();
+  const user = await resolveApiUser(db, userRef);
+  if (user instanceof Response) return user;
+  if (request.method === "DELETE") {
+    await removeDevices(db, [token]);
+    return json({ push: "removed" });
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse((await request.text()).slice(0, 1024));
+  } catch {
+    return json({ error: "invalid device" }, 400);
+  }
+  const device = validDevice(token, user.id, body);
+  if (!device) return json({ error: "invalid device" }, 400);
+  await registerDevice(db, device);
+  // "unavailable": stored, but this server has no APNs key and sends nothing.
+  return json({ push: env.apns ? "enabled" : "unavailable" });
+}
 async function readingsApi(
   db: D1Database,
   request: Request,
@@ -1045,34 +1083,7 @@ async function readingsApi(
         }
       : {}),
     readings: page.map((r) => ({
-      id: r.id,
-      scale: r.scale_label,
-      meastime: r.meastime,
-      timestamp:
-        r.time_quality === "trusted"
-          ? new Date(r.meastime * 1000).toISOString()
-          : null,
-      time_quality: r.time_quality,
-      received_at: new Date(r.first_received_at * 1000).toISOString(),
-      ordering_time:
-        r.time_quality === "trusted" ? r.meastime : r.first_received_at,
-      weight_kg:
-        r.weight_value === null
-          ? null
-          : metricValue(Number(r.weight_value), Number(r.weight_unit)),
-      ...(includeMetrics
-        ? {
-            metrics: namedMetrics(r),
-            measures: storedMeasures(r),
-            group: r.group_json
-              ? JSON.parse(r.group_json)
-              : { meastime: r.meastime, measures: storedMeasures(r) },
-          }
-        : {}),
-      value: r.weight_value,
-      unit: r.weight_unit,
-      attribution: r.attribution,
-      candidate_ids: parseJson(r.candidate_ids),
+      ...readingJson(r, includeMetrics),
       health_sync_acknowledged_at: r.health_sync_acknowledged_at
         ? new Date(Number(r.health_sync_acknowledged_at) * 1000).toISOString()
         : null,
@@ -1568,11 +1579,28 @@ export async function handleApp(
       return json({ ok: false, database: "migration required" }, 503);
     }
   }
+  if (path === "/api/users" && method === "GET") {
+    if (!(await readingsAuthorized(db, request))) return readingsUnauthorized();
+    return json({
+      users: (
+        await rows<{ id: number; name: string; short_name: string }>(
+          db,
+          "SELECT id,name,short_name FROM users WHERE active=1 ORDER BY id",
+        )
+      ).map((u) => ({ id: u.id, name: u.name, short_name: u.short_name })),
+    });
+  }
   const api = /^\/api\/users\/(\d+|[A-Za-z]{3})\/(weights|readings)$/.exec(
     path,
   );
   if (api && method === "GET")
     return readingsApi(db, request, url, api[1], api[2] === "readings");
+  const pushDevice =
+    /^\/api\/users\/(\d+|[A-Za-z]{3})\/push-devices\/([0-9a-f]{64,200})$/.exec(
+      path,
+    );
+  if (pushDevice && (method === "PUT" || method === "DELETE"))
+    return pushDeviceApi(env, request, pushDevice[1], pushDevice[2]);
   const healthSync =
     /^\/api\/users\/(\d+|[A-Za-z]{3})\/health-sync\/(next|ack)$/.exec(path);
   if (
@@ -1757,6 +1785,7 @@ export async function handleApp(
       cookie,
       env.YOW_BOOTSTRAP_TOKEN,
       env.captureWithings,
+      env,
     );
   }
   if (method !== "GET")
@@ -2035,6 +2064,8 @@ export async function handleApp(
           (mode === null && !!(await setting(db, "api_password"))),
         languagePreference,
         language,
+        (await setting(db, WEBHOOK_URL_SETTING)) ?? "",
+        parseWebhookResult(await setting(db, WEBHOOK_LAST_SETTING)),
       ),
       "/settings",
     );
@@ -2052,6 +2083,7 @@ async function browserPost(
   cookie?: string,
   bootstrapToken?: string,
   captureWithings?: (scale: Row) => Promise<string>,
+  webhooks: WebhookEnv = { DB: db },
 ): Promise<Response> {
   const go = (location: string, message = "", replacement = cookie) =>
     redirect(location, message, replacement);
@@ -2186,6 +2218,32 @@ async function browserPost(
             : "Sync API now uses the admin password",
         );
       }
+      if (purpose === "webhook_test") {
+        const result = await sendTestWebhook(webhooks);
+        if (!result) throw new Error("Save a webhook URL first");
+        return go(
+          "/settings",
+          result.ok
+            ? `Test webhook delivered (HTTP ${result.status})`
+            : `Test webhook failed: ${result.error ?? `HTTP ${result.status}`}`,
+        );
+      }
+      if (purpose === "webhook") {
+        const target = webhookUrl(formText(form, "url"));
+        if (target === null)
+          throw new Error("Webhook URL must be an http:// or https:// address");
+        await db.batch([
+          target
+            ? saveSetting(db, WEBHOOK_URL_SETTING, target)
+            : db
+                .prepare("DELETE FROM settings WHERE key=?")
+                .bind(WEBHOOK_URL_SETTING),
+          db
+            .prepare("DELETE FROM settings WHERE key=?")
+            .bind(WEBHOOK_LAST_SETTING),
+        ]);
+        return go("/settings", target ? "Webhook saved" : "Webhook removed");
+    }
       if (!["admin_password", "api_password"].includes(purpose))
         return new Response("Bad Request", { status: 400 });
       const old = await setting(db, "admin_password");
@@ -2774,6 +2832,7 @@ async function browserPost(
       if (result.meta.changes !== 1)
         throw new Error("Reading is missing or already assigned");
       await queueRosterEdits(db);
+      queueReadingWebhook(webhooks, "reading.assigned", "id", [id]);
       return go("/readings", "Reading assigned");
     }
     const readingDelete = /^\/readings\/(\d+)\/delete$/.exec(path);
