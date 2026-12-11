@@ -28,11 +28,17 @@ WBS05_SERVICE = "00000020-5749-5448-0005-000000000000"
 WBS05_CHARACTERISTIC = "00000024-5749-5448-0005-000000000000"
 WBS04_SERVICE = "00000020-5749-5448-0006-000000000000"
 WBS04_CHARACTERISTIC = "00000024-5749-5448-0006-000000000000"
+# Body+/WBS05S (bootloader 8) shares the "Body+" name with WBS05 but exposes a
+# distinct WPP service (device-type code 0x0d, observed on hardware), so it has
+# its own UUID pair and profile; bootloader 8 confirms the model in session.py.
+WBS05S_SERVICE = "00000020-5749-5448-000d-000000000000"
+WBS05S_CHARACTERISTIC = "00000024-5749-5448-000d-000000000000"
 WPP_SERVICES = (
     (SERVICE, CHARACTERISTIC),
     (IDENTITY_SERVICE, IDENTITY_CHARACTERISTIC),
     (WBS05_SERVICE, WBS05_CHARACTERISTIC),
     (WBS04_SERVICE, WBS04_CHARACTERISTIC),
+    (WBS05S_SERVICE, WBS05S_CHARACTERISTIC),
 )
 # Each pair's profile is checked again against the probed identity.
 WPP_PROFILES = {
@@ -40,6 +46,7 @@ WPP_PROFILES = {
     IDENTITY_CHARACTERISTIC: "WBS13",
     WBS05_CHARACTERISTIC: "WBS05",
     WBS04_CHARACTERISTIC: "WBS04",
+    WBS05S_CHARACTERISTIC: "WBS05S",
 }
 
 
@@ -163,6 +170,16 @@ class Backend:
                     ) from error
                 characteristic, characteristic_uuid = find_wpp(transport.client)
             if characteristic is None:
+                # Log the device's actual GATT table so an unrecognised model's
+                # WPP service/characteristic UUIDs can be identified and added.
+                try:
+                    discovered = "; ".join(
+                        f"{service.uuid}=[{','.join(c.uuid for c in service.characteristics)}]"
+                        for service in transport.client.services
+                    )
+                except Exception:  # noqa: BLE001 - best-effort diagnostic only
+                    discovered = "(unavailable)"
+                LOG.warning("No known WPP service found; device exposes: %s", discovered or "(none)")
                 raise ValueError(
                     "A recognised Withings WPP service and characteristic were not found"
                     + ("; remove the scale's old Classic pairing in Linux Bluetooth settings and retry"

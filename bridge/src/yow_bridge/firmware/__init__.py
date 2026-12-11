@@ -20,6 +20,8 @@ from .. import USER_AGENT
 RELEASES = {
     # Body+ v100: pinned OTA candidate, awaiting the first hardware test.
     "WBS05": (100, "0fb9543739ca4c17eadcb2225ae3b1ee0d48b136bdf57507b1f9c2206ed1b483"),
+    # Body+ WBS05S v100: owner-command candidate, awaiting the first hardware test.
+    "WBS05S": (100, "dd2b30def8cb885a0455004cc327fc111a3dfb907a1386c48e270c36a82c0fcd"),
     "WBS06": (127, "419aeafa0ab3a60197dfc6909b27381477498ac3688cd147ae0d675cf5a6b808"),
     "WBS03": (102, "97d0bbd2cbbdfb81872f05aa6a395d2c3c856553ec3ecf89e679a1fc6dabb34a"),
     "WBS13": (103, "c04427e3ce4278334ae8ef34874c4e69b8936917add8f6f5dc0255df6edf45e4"),
@@ -78,6 +80,8 @@ def inspect(data: bytes, model: str) -> dict:
         raise ValueError("Image size outside model bounds")
     if model == "WBS13":
         return inspect_wbs13(data, p, h)
+    if model == "WBS05S":
+        return inspect_wbs05s(data, p, h)
     stock = STOCK_PROFILES.get((model, h))
 
     def u(offset):
@@ -156,6 +160,86 @@ def inspect(data: bytes, model: str) -> dict:
         bootloader=p["bootloader"],
         classification=classification,
         releaseId=f"{model}-{version}" if classification == "known_release" else None,
+        releaseStatus=p.get("releaseStatus", "released") if classification == "known_release" else None,
+    )
+
+
+def inspect_wbs05s(data: bytes, p: dict, digest: str) -> dict:
+    """WBS05S uses the descriptor-table container (4-byte header, variable-length
+    firmware entries and a 16-byte footer; app at 0x68), not the legacy scale
+    container. Validate structurally; every non-application firmware component
+    must independently match the reviewed baseline; classify by hash.
+    """
+    def u(offset):
+        return struct.unpack_from("<I", data, offset)[0]
+
+    if struct.unpack_from("<HH", data, 0) != (1, 0x60):
+        raise ValueError("Invalid WBS05S container header")
+    entries, pos, min_off = [], 4, None
+    while pos + 16 <= len(data):
+        if min_off is not None and pos >= min_off:
+            break
+        kind = u(pos)
+        if (kind & 0xFFFF0000) == 0x00100000:          # firmware component
+            off, size, crc, ver, entry, is_fw = u(pos + 4), u(pos + 8), u(pos + 12), u(pos + 16), 20, True
+        elif (kind & 0xFFFF0000) == 0x000C0000:        # footer / signature
+            off, size, crc, ver, entry, is_fw = u(pos + 4), u(pos + 8), None, None, 16, False
+        else:
+            break                                      # end of table (table CRC word)
+        if not (0 < off and 0 < size and off + size <= len(data)):
+            raise ValueError("WBS05S component bounds invalid")
+        entries.append((kind, off, size, crc, ver, is_fw))
+        min_off = off if min_off is None else min(min_off, off)
+        pos += entry
+    # The table CRC sits in the 4 bytes between the last entry and the first blob.
+    if not entries or min_off != 0x68 or pos != 0x64 or u(0x64) != zlib.crc32(data[:0x64]):
+        raise ValueError("WBS05S descriptor-table CRC mismatch")
+
+    app = None
+    nonapp = []
+    for kind, off, size, crc, ver, is_fw in entries:
+        if not is_fw:
+            continue
+        padded = (size + 3) // 4 * 4
+        if zlib.crc32(data[off:off + size]) != crc and zlib.crc32(data[off:off + padded]) != crc:
+            raise ValueError("WBS05S component CRC invalid")
+        if (kind & 0xFF) == 0x01:
+            app = (kind, off, size, ver)
+        elif (kind & 0xFF) == 0x04:
+            bootloader_version = ver
+            nonapp.append((size, ver, sha(data[off:off + size])))
+        else:
+            nonapp.append((size, ver, sha(data[off:off + size])))
+    if app is None:
+        raise ValueError("WBS05S has no application component")
+    baseline = {(r["size"], r["version"], r["sha256"]) for r in p["resources"]}
+    if len(nonapp) != len(p["resources"]) or any(c not in baseline for c in nonapp):
+        raise ValueError("WBS05S radio/bootloader differs from model baseline")
+
+    _, app_off, app_size, version = app
+    stack, reset = struct.unpack_from("<II", data, app_off)
+    runtime_offset = p["expansionAt"] - 4   # tail version stays at the stock app end
+    if (
+        not 0 < version <= 0xFFFFFF
+        or app_off != 0x68
+        or stack != p["stackPointer"]
+        or not reset & 1
+        or not 0x08004000 <= (reset & ~1) < 0x08004000 + app_size
+        or app_size > p["applicationMaxSize"]
+        or not app_off <= runtime_offset <= len(data) - 4
+        or u(runtime_offset) != version
+        or bootloader_version != p["bootloader"]
+    ):
+        raise ValueError("WBS05S application identity/version/bounds mismatch")
+    classification = (
+        "known_release" if digest == p["outputSha256"]
+        else "known_stock" if digest == p["sourceSha256"]
+        else "custom"
+    )
+    return dict(
+        model="WBS05S", version=version, size=len(data), sha256=digest,
+        bootloader=p["bootloader"], classification=classification,
+        releaseId=f"WBS05S-{version}" if classification == "known_release" else None,
         releaseStatus=p.get("releaseStatus", "released") if classification == "known_release" else None,
     )
 

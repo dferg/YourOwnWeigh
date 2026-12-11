@@ -318,6 +318,46 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(result["transferred"])
                 self.assertEqual(progress[-1], ("transfer_complete", 1200, 1200))
 
+    async def test_wbs05s_stock_and_candidate_probe_and_ota(self):
+        for version in (171, 100):
+            with self.subTest(version=version):
+                transport = MockTransport("WBS06")
+                transport.identity_only = True
+                transport.wpp_profile = "WBS05S"
+                frame = probe("WBS06", name="Body+", boot=8, firmware=version)
+                with patch(__name__ + ".probe", return_value=frame):
+                    identity = await transport.session.probe()
+                self.assertEqual(identity["model"], "WBS05S")
+                self.assertTrue(identity["supported"])
+                self.assertNotIn("secret", identity)
+                caps = identity["capabilities"]
+                self.assertTrue(caps["ota"])
+                self.assertEqual(caps["serverWrite"], version == 100)
+                # v100 is HTTP-only (owner handler forces HTTP); no HTTPS yet.
+                self.assertEqual(caps["serverTransports"], ["http"] if version == 100 else [])
+                self.assertEqual(caps["hostnameMaxBytes"], 48)
+                self.assertTrue(caps["enrollment"])
+                record = transport.session.export("Body+")
+                self.assertEqual(record["model"], "WBS05S")
+                self.assertEqual(record["firmware_version"], version)
+                progress = []
+                result = await transport.session.install(bytes(1200), lambda *p: progress.append(p))
+                self.assertTrue(result["transferred"])
+                self.assertEqual(progress[-1], ("transfer_complete", 1200, 1200))
+
+    async def test_wbs05s_requires_matching_service_identity(self):
+        # The WBS05 profile (0x0005) and bootloader 6 must not promote to WBS05S;
+        # only the WBS05S profile (0x000d) with bootloader 8 does.
+        for changes in ({"profile": "WBS05", "boot": 6}, {"profile": "WBS04"}, {"boot": 6}):
+            with self.subTest(changes=changes):
+                transport = MockTransport("WBS06")
+                transport.identity_only = True
+                transport.wpp_profile = changes.get("profile", "WBS05S")
+                frame = probe("WBS06", name="Body+", boot=changes.get("boot", 8), firmware=171)
+                with patch(__name__ + ".probe", return_value=frame):
+                    identity = await transport.session.probe()
+                self.assertNotEqual(identity["model"], "WBS05S")
+
     async def test_wbs05_requires_matching_service_identity_and_reviewed_version(self):
         for changes in (
             {"name": "Body"}, {"boot": 4}, {"hardware": 1},

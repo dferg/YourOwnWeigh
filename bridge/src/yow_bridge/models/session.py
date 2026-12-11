@@ -158,12 +158,17 @@ class ScaleSession:
         modern = getattr(self.transport, "wpp_profile", None) == "WBS13"
         cardio = getattr(self.transport, "wpp_profile", None) == "WBS04"
         body_plus = getattr(self.transport, "wpp_profile", None) == "WBS05"
+        body_plus_s = getattr(self.transport, "wpp_profile", None) == "WBS05S"
         if self.transport_kind != "classic" and modern:
             self.model, self.spec = "WBS13", MODELS["WBS13"]
         if self.transport_kind != "classic" and cardio and name == "Body Cardio" and boot == 12 and identity["hardwareVersion"] == 0xFFFFFF:
             self.model, self.spec = "WBS04", MODELS["WBS04"]
         if self.transport_kind != "classic" and body_plus and name == "Body+" and boot == 6 and identity["hardwareVersion"] == 0xFFFFFF:
             self.model, self.spec = "WBS05", MODELS["WBS05"]
+        # WBS05S has its own Body+ WPP profile (device-type 0x0d); bootloader 8
+        # confirms the model against the identity.
+        if self.transport_kind != "classic" and body_plus_s and name == "Body+" and boot == 8 and identity["hardwareVersion"] == 0xFFFFFF:
+            self.model, self.spec = "WBS05S", MODELS["WBS05S"]
         classic = self.transport_kind == "classic"
         if classic:
             # Normalize the candidate model from the observed probe identity.
@@ -179,8 +184,9 @@ class ScaleSession:
             and (not s.require_modern or modern)
             and (self.model != "WBS04" or cardio)
             and (self.model != "WBS05" or body_plus)
+            and (self.model != "WBS05S" or body_plus_s)
         )
-        supported = supported and (self.model in ("WBS13", "WBS04", "WBS05") or not getattr(self.transport, "identity_only", False))
+        supported = supported and (self.model in ("WBS13", "WBS04", "WBS05", "WBS05S") or not getattr(self.transport, "identity_only", False))
         # A factory-new Body Smart returned a valid identity with an empty
         # secret. Show that identity without enabling provisioning or claiming
         # credentials are available. Supported models still require their key;
@@ -265,6 +271,22 @@ class ScaleSession:
             return dict(
                 ota=known, serverRead=owner, serverWrite=owner,
                 serverTransports=["http", "https"] if owner else [],
+                hostnameMaxBytes=self.spec.hostname_limit,
+                wifiWrite=known, wifiRead="ssid-only" if known else False,
+                wifiConnectionResult="device-reported" if known else False,
+                completeSetup=known, setTime=known,
+                enrollment=known and bool(self.identity["secret"]),
+                vendorFirmwareOfferRead=False,
+                firmwareRead=False, otaDestinationRead=False,
+            )
+        if self.model == "WBS05S":
+            # Body+ WBS05S mirrors WBS05, but the YOW v100 image is HTTP-only
+            # (the owner handler forces HTTP); no HTTPS build yet.
+            owner = version in self.spec.owner_firmware
+            known = version in self.spec.known_firmware
+            return dict(
+                ota=known, serverRead=owner, serverWrite=owner,
+                serverTransports=["http"] if owner else [],
                 hostnameMaxBytes=self.spec.hostname_limit,
                 wifiWrite=known, wifiRead="ssid-only" if known else False,
                 wifiConnectionResult="device-reported" if known else False,

@@ -39,6 +39,20 @@ MODELS: dict[str, ModelSpec] = {
         hostname_limit=48,
         display="Body+",
     ),
+    "WBS05S": ModelSpec(
+        # Same "Body+" BLE name as WBS05; distinguished by bootloader 8.
+        transport="ble",
+        name=re.compile(r"\ABody\+\Z"),
+        bootloader=8,
+        hardware=0xFFFFFF,
+        require_modern=False,
+        mtu=20,
+        export_format="YOW-BLE-device-v1",
+        owner_firmware=(100,),
+        known_firmware=(171, 100),
+        hostname_limit=48,
+        display="Body+",
+    ),
     "WBS06": ModelSpec(
         transport="ble",
         name=re.compile(r"\ABody\Z"),

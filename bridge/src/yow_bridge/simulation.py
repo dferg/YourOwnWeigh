@@ -27,6 +27,7 @@ class Backend:
 
 _SIM_PROFILE = {
     "WBS05": dict(firmware=1651),
+    "WBS05S": dict(firmware=171),
     "WBS06": dict(firmware=127),
     "WBS13": dict(firmware=1311),
     "WBS03": dict(firmware=102),
@@ -54,7 +55,8 @@ class Session(ScaleSession):
         self.identity = dict(
             name=s.display,
             model=self.model,
-            mac="02" + "0" * 8 + self.model[-2:],
+            # Per-model demo MAC; keep it hexadecimal (WBS05S ends in "5S").
+            mac="02" + "0" * 8 + ("5a" if self.model == "WBS05S" else self.model[-2:]),
             secret="0123456789abcdef",
             hardwareVersion=0xFFFFFF if s.hardware is not None else 0,
             firmwareVersion=self.firmware,
