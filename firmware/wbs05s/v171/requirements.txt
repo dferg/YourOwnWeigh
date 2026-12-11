@@ -1,0 +1,5 @@
+# Maintainer-only: ARM codegen and emulation for the WBS05S v100 builder.
+# End-user bridge recipes need no compiler. clang (Cortex-M4 Thumb) must also be
+# on PATH for firmware/wbs05s/v171/codegen.py.
+pyelftools==0.33
+unicorn==2.1.4

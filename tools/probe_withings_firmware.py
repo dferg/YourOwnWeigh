@@ -5,6 +5,10 @@ WS-30/WBS03 and WBS06 use the existing vendor lookup form with their respective
 model names and stock versions (921 and 1181). WBS13 uses the form traced in v1311.
 WBS13 requires its factory hostname, model CA and device client certificate/key;
 this profile has been verified against a factory-new v1311 unit.
+WBS05S (stock 171) likewise needs its factory host (wbs05s-ws.withings.net) and
+device Ed25519 client certificate/key (DBLIB items 299/300). Its server is issued
+by a private CA that is not on the device or public-trusted, so pin that exact
+server certificate with --pin-cert; this was verified against a factory unit.
 This is a standalone developer tool, not a Bluetooth connection or a firmware
 downloader.
 
@@ -34,7 +38,7 @@ import urllib.request
 
 
 DEFAULT_HOST = "scalews.withings.net"
-STOCK_VERSIONS = {"WBS03": 921, "WBS06": 1181, "WBS13": 1311}
+STOCK_VERSIONS = {"WBS03": 921, "WBS06": 1181, "WBS05S": 171, "WBS13": 1311}
 MAX_RESPONSE = 2_000_000
 
 
@@ -93,7 +97,19 @@ def session_fields(args: argparse.Namespace, secret: str, nonce: str) -> dict:
 
 class WithingsClient:
     def __init__(self, args: argparse.Namespace, report=print):
-        context = ssl.create_default_context(cafile=args.ca_file)
+        if getattr(args, "pin_cert", None):
+            # Factory hosts (e.g. wbs05s-ws.withings.net) present a certificate
+            # issued by a private Withings model CA that is not on the device or
+            # in public trust. Pin that exact server certificate as the trust
+            # anchor; PARTIAL_CHAIN lets the pinned leaf anchor the chain while
+            # ordinary hostname verification still applies.
+            partial_chain = getattr(ssl, "VERIFY_X509_PARTIAL_CHAIN", 0)
+            if not partial_chain:
+                raise ProbeError("--pin-cert requires Python 3.10+ (VERIFY_X509_PARTIAL_CHAIN)")
+            context = ssl.create_default_context(cafile=args.pin_cert)
+            context.verify_flags |= partial_chain
+        else:
+            context = ssl.create_default_context(cafile=args.ca_file)
         if args.client_cert:
             context.load_cert_chain(args.client_cert, args.client_key)
         self.opener = urllib.request.build_opener(
@@ -202,6 +218,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--trademark", type=int, choices=(1, 2), default=1, help="Withings=1, Nokia=2 (default: 1)")
     parser.add_argument("--host", default=DEFAULT_HOST, help=f"HTTPS hostname, no URL/port (default: {DEFAULT_HOST})")
     parser.add_argument("--ca-file", help="optional PEM CA bundle replacing system trust for a factory-host test")
+    parser.add_argument("--pin-cert", help="optional PEM of the exact server certificate to pin (for a factory host whose private CA is unavailable); hostname is still verified")
     parser.add_argument("--client-cert", help="optional PEM client certificate; requires --client-key")
     parser.add_argument("--client-key", help="optional PEM client private key; requires --client-cert")
     parser.add_argument("--timeout", type=float, default=15, help="socket timeout in seconds (default: 15)")
@@ -222,6 +239,8 @@ def parse_args(argv=None) -> argparse.Namespace:
         parser.error("timeout must be finite and greater than zero")
     if bool(args.client_cert) != bool(args.client_key):
         parser.error("--client-cert and --client-key must be supplied together")
+    if args.pin_cert and args.ca_file:
+        parser.error("--pin-cert and --ca-file both replace the trust anchor; supply only one")
     labels = args.host.split(".")
     if len(args.host) > 253 or not all(re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label) for label in labels):
         parser.error("host must be a DNS hostname without scheme, path, credentials or port")
