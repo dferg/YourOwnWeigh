@@ -208,6 +208,13 @@ export class LocalSqlite {
           "utf8",
         ),
       );
+    if (!columns("device_sessions").has("firmware_version"))
+      this.database.exec(
+        readFileSync(
+          join(ROOT, "server/migrations/0014_session_firmware.sql"),
+          "utf8",
+        ),
+      );
     if (!columns("readings").has("time_quality")) {
       this.database.exec(
         "ALTER TABLE readings ADD COLUMN time_quality TEXT NOT NULL DEFAULT 'trusted'",

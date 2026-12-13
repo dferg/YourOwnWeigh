@@ -626,13 +626,15 @@ async function newSession(
 
   const token = randomHex(12);
   const timestamp = now();
+  const reportedVersion = sessionFirmware(params, scale.model);
   const issued = env.DB.prepare(
-    "INSERT INTO device_sessions(token,scale_id,expires_at) " +
-      "SELECT ?,?,? FROM challenges WHERE nonce=? AND consumed_at IS NULL AND issued_at>=?",
+    "INSERT INTO device_sessions(token,scale_id,expires_at,firmware_version) " +
+      "SELECT ?,?,?,? FROM challenges WHERE nonce=? AND consumed_at IS NULL AND issued_at>=?",
   ).bind(
     token,
     scale.id,
     timestamp + SESSION_TTL,
+    reportedVersion,
     matched,
     timestamp - NONCE_TTL,
   );
@@ -657,7 +659,6 @@ async function newSession(
       ).bind(battery, scale.id, token),
     );
   }
-  const reportedVersion = sessionFirmware(params, scale.model);
   if (reportedVersion !== null) {
     statements.push(
       firmwareObservation(
