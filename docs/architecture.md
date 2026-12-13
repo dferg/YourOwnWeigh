@@ -10,6 +10,8 @@ flowchart LR
   App -->|One-time verified HTTPS migration| Vendor[scalews.withings.net]
   Bridge -->|Pinned stock download| CDN[Withings CDN]
   Phone[Apple Health Shortcut] <-->|Sync API| App
+  Home[Home Assistant integration] -->|Readings API| App
+  App -->|Reading webhook| Home
 ```
 
 The browser uses model-neutral commands. Python owns protocol framing, radio callbacks, local firmware artifacts and OTA. The server owns authentication, data, user migration and timezone math. Node's `ws` adapter and Cloudflare's Durable Object use the same broker. The server never compiles or persists firmware images.

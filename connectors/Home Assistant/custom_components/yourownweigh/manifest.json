@@ -1,0 +1,13 @@
+{
+  "domain": "yourownweigh",
+  "name": "YourOwnWeigh",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": ["webhook"],
+  "documentation": "https://github.com/TomAnthony/YourOwnWeigh/tree/main/connectors/Home%20Assistant",
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/TomAnthony/YourOwnWeigh/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}
