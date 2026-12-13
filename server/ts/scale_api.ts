@@ -20,15 +20,12 @@ import { queueReadingWebhook, type WebhookEnv } from "./webhooks.ts";
 import { queueReadingPush, type PushEnv } from "./push.ts";
 
 interface ScaleEnv extends WebhookEnv, PushEnv {
-  YOW_WBS05S_TREND?: string;
-  YOW_WBS06_TREND?: string;
   DB: D1Database;
 }
 
 type ScaleRow = {
   id: number;
   model: string;
-  session_firmware?: number | null;
   mac: string;
   secret: string;
   settings_ready: number;
@@ -748,28 +745,31 @@ async function session(
   return error(400, "unsupported action");
 }
 
+type DeviceSession = ScaleRow & { session_firmware: number | null };
+
 async function requireDeviceSession(
   env: ScaleEnv,
   params: URLSearchParams,
   endpoint: string,
-): Promise<ScaleRow | null> {
+): Promise<DeviceSession | null> {
   const token = params.get("sessionid") ?? "";
   if (!SID_RE.test(token)) return null;
   const scale = await env.DB.prepare(
-    "SELECT s.*,ds.firmware_version AS session_firmware FROM device_sessions ds JOIN scales s ON s.id=ds.scale_id " +
+    "SELECT s.*,ds.firmware_version AS session_firmware FROM device_sessions ds " +
+      "JOIN scales s ON s.id=ds.scale_id " +
       "WHERE ds.token=? AND ds.deleted_at IS NULL AND ds.expires_at>?",
   )
     .bind(token, now())
-    .first<ScaleRow>();
+    .first<DeviceSession>();
   return scale;
 }
 
-/** In WBS05S and WBS06 emulation the scale consumes seven weights in reverse
- * order, then shifts in the next local weigh-in. Six prior readings fill
- * the graph after that shift. Omit shorter histories to keep local data. */
+/** The scale appears to reverse the first seven weights in grams and
+ * append the next local reading. Six prior readings fill the graph after
+ * that shift. Leave shorter histories alone to avoid clearing local data. */
 async function trendSummary(env: ScaleEnv, scale: ScaleRow) {
   const users = (await rosterEntries(env, scale, false)).flatMap(
-    ({ userId }) => userId === null ? [] : [userId],
+    ({ userId }) => (userId === null ? [] : [userId]),
   );
   if (!users.length) return [];
   // As with recognition weight, history follows the person across scales.
@@ -802,10 +802,11 @@ async function fixture(
     return error(400, "unsupported action");
   const scale = await requireDeviceSession(env, params, endpoint);
   if (!scale) return error(403, "invalid session");
-  const trial = scaleModel(scale.model)?.trendTrial;
-  const trendTrial = trial && env[trial.flag] === "1" &&
-    scale.session_firmware === trial.firmware;
-  if (scaleModel(scale.model)?.localRoster || scale.model === "WBS04") {
+  const model = scaleModel(scale.model);
+  const liveTrend =
+    scale.session_firmware !== null &&
+    model?.trendFirmware?.includes(scale.session_firmware);
+  if (model?.localRoster || scale.model === "WBS04") {
     // Build display settings from this model's roster screen IDs. Body Cardio
     // preserves imported screen selections; local rosters supply their own.
     if (endpoint === "weather") {
@@ -813,7 +814,7 @@ async function fixture(
       return json({ status: 0, body: isBodyPlus(scale.model) ? { series: [] } : {} });
     }
     let body: object = [];
-    if (endpoint === "summary" && trendTrial)
+    if (endpoint === "summary" && liveTrend)
       body = await trendSummary(env, scale);
     if (endpoint === "screen") {
       const users = (await roster(env, scale)) as Array<{
@@ -823,11 +824,13 @@ async function fixture(
       body = {
         device: [],
         user: users.map((u) => {
-          // Reverse BMI and body fat in the trial so the screen order tells
-          // us whether the scale applied this list even if it skips trend.
+          // WBS05S v100 displayed trend, body fat (when enabled), then BMI.
+          // Preserve explicit empty selections and the original roster.
           const ids = screenIds(u.cs) ?? [2];
-          if (trendTrial && ids.length && !ids.includes(6))
-            ids.reverse().unshift(6);
+          if (liveTrend && ids.length && !ids.includes(6)) {
+            ids.reverse();
+            ids.unshift(6);
+          }
           return {
             userid: u.id,
             screens: ids.map((id, i) => ({
@@ -865,10 +868,10 @@ async function fixture(
       503,
     );
   }
-  await audit(env.DB, scale.id, endpoint, "served").run();
-  if (endpoint === "summary" && trendTrial && scale.roster_snapshot) {
-    // The imported screen list already includes trend. Keep the captured
-    // steps, goals and people without enough local history intact.
+  let payload = raw;
+  if (endpoint === "summary" && liveTrend && scale.roster_snapshot) {
+    // Keep the imported screen list and all unrelated summary fields.
+    // A person with fewer than six readings keeps their imported history.
     const history = await trendSummary(env, scale);
     if (history.length) {
       const summary = JSON.parse(raw);
@@ -877,10 +880,11 @@ async function fixture(
         if (person) person.t1 = { ...person.t1, ...t1 };
         else summary.body.push({ u, t1 });
       }
-      return json(summary);
+      payload = JSON.stringify(summary);
     }
   }
-  return new Response(raw, {
+  await audit(env.DB, scale.id, endpoint, "served").run();
+  return new Response(payload, {
     headers: {
       "Content-Type": "application/json",
       "Cache-Control": "no-store",

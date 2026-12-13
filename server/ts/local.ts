@@ -243,8 +243,6 @@ export async function startLocal() {
     DB: store.asD1(),
     ALLOW_HTTP_SCALE: true,
     YOW_BOOTSTRAP_TOKEN: bootstrap,
-    YOW_WBS05S_TREND: config.YOW_WBS05S_TREND,
-    YOW_WBS06_TREND: config.YOW_WBS06_TREND,
     ASSETS: assets(),
     captureWithings,
     lookupFirmwareOffer: firmwareOffer,

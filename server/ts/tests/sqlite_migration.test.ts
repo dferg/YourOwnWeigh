@@ -34,6 +34,7 @@ test(
       VALUES(17,'Alex','ALX',180,40,0,80,1700000000);
     INSERT INTO scales(id,label,model,mac,secret)
       VALUES(1,'Test','WBS13','020000000013','0123456789abcdef');
+    INSERT INTO device_sessions(token,scale_id,expires_at) VALUES('prior',1,2000000000);
     INSERT INTO readings(id,scale_id,user_id,attribution,candidate_ids,attribstatus,
       meastime,weight_value,weight_unit,measures_json,payload_hash,first_received_at,last_received_at)
       VALUES(1,1,17,'device','[17]',0,1700000000,80000,-3,'[]','old',1700000000,1700000000);
@@ -97,6 +98,12 @@ test(
       Atomics.store(signal, 0, 1);
       Atomics.notify(signal, 0);
       assert.deepEqual(await finished, ["opened"]);
+      assert.deepEqual(
+        { ...(await first.prepare(
+          "SELECT scale_id,firmware_version FROM device_sessions WHERE token='prior'",
+        ).first()) },
+        { scale_id: 1, firmware_version: null },
+      );
       assert.deepEqual(
         {
           ...(await first

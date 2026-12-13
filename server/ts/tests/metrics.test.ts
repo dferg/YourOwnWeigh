@@ -332,31 +332,54 @@ test("numeric named metrics preserve legacy weights and omit missing or segmente
   );
 });
 
-test("WBS05S trend trial scopes history to the roster and firmware to the session", async () => {
+test("WBS05S weight trend scopes history to the roster and firmware to the session", async () => {
   const h = await harness("WBS05S");
   try {
     const session = async (fw: string, app = fw) =>
       ((await (await h.open(fw, app)).json()) as any).body.sessionid as string;
     const summary = async (sessionid: string) => {
-      const response = await h.post("/v2/summary", { sessionid, action: "getforscale" });
+      const response = await h.post("/v2/summary", {
+        sessionid,
+        action: "getforscale",
+      });
       assert.equal(response.status, 200);
       return ((await response.json()) as any).body;
     };
     const screens = async (sessionid: string) => {
-      const response = await h.post("/v2/screen", { sessionid, action: "getbydeviceid" });
+      const response = await h.post("/v2/screen", {
+        sessionid,
+        action: "getbydeviceid",
+      });
       return ((await response.json()) as any).body.user[0].screens;
     };
     const sid = await session("100");
     const start = Math.floor(Date.now() / 1000) - 100;
     let serial = 0;
-    const add = async (user: number, offset: number, value: number | null,
-                       unit = -3, quality = "trusted") => {
-      await h.db.prepare(
-        `INSERT INTO readings(scale_id,user_id,attribution,candidate_ids,attribstatus,
+    const add = async (
+      user: number,
+      offset: number,
+      value: number | null,
+      unit = -3,
+      quality = "trusted",
+    ) => {
+      await h.db
+        .prepare(
+          `INSERT INTO readings(scale_id,user_id,attribution,candidate_ids,attribstatus,
           meastime,time_quality,weight_value,weight_unit,measures_json,payload_hash,
           first_received_at,last_received_at) VALUES(?,?,'assigned','[]',0,?,?,?,?,'[]',?,?,?)`,
-      ).bind(h.scaleId, user, start + offset, quality, value, value === null ? null : unit,
-             String(++serial), start, start).run();
+        )
+        .bind(
+          h.scaleId,
+          user,
+          start + offset,
+          quality,
+          value,
+          value === null ? null : unit,
+          String(++serial),
+          start,
+          start,
+        )
+        .run();
     };
     for (let i = 0; i < 5; i++) await add(17, i, 79000 + i * 100);
     for (let i = 0; i < 7; i++) await add(18, i, 71000);
@@ -364,7 +387,6 @@ test("WBS05S trend trial scopes history to the roster and firmware to the sessio
     await add(17, 21, null);
     await add(17, 22, 999999);
     await add(17, 3600, 88000);
-    h.env.YOW_WBS05S_TREND = "1";
     assert.deepEqual(await summary(sid), []);
     await add(17, 5, 795, -1);
     assert.deepEqual(await summary(sid), [
@@ -387,27 +409,33 @@ test("WBS05S trend trial scopes history to the roster and firmware to the sessio
       { id: 1, src: 1, embid: 1, rk: 2 },
       { id: 2, src: 1, embid: 2, rk: 3 },
     ]);
-    await h.db.prepare("INSERT INTO scale_users(scale_id,user_id,rank) VALUES(?,18,2)")
-      .bind(h.scaleId).run();
+    await h.db
+      .prepare("INSERT INTO scale_users(scale_id,user_id,rank) VALUES(?,18,2)")
+      .bind(h.scaleId)
+      .run();
     const both = await summary(sid);
     assert.equal(both.length, 2);
     assert.deepEqual(both[1], { u: 18, t1: { v: Array(7).fill(71000) } });
-    delete h.env.YOW_WBS05S_TREND;
-    assert.deepEqual(await summary(sid), []);
-    assert.deepEqual(await screens(sid), base);
+    assert.deepEqual(await screens(ambiguous), base);
   } finally {
     h.cleanup();
   }
 });
 
-test("the trend trial leaves WBS05 unchanged even when it reports 100", async () => {
+test("weight trend support leaves WBS05 unchanged even when it reports 100", async () => {
   const h = await harness("WBS05");
   try {
-    h.env.YOW_WBS05S_TREND = "1";
-    const sessionid = ((await (await h.open("100")).json()) as any).body.sessionid;
-    const response = await h.post("/v2/screen", { sessionid, action: "getbydeviceid" });
+    const sessionid = ((await (await h.open("100")).json()) as any).body
+      .sessionid;
+    const response = await h.post("/v2/screen", {
+      sessionid,
+      action: "getbydeviceid",
+    });
     const screens = ((await response.json()) as any).body.user[0].screens;
-    assert.deepEqual(screens.map((s: { id: number }) => s.id), [2, 1]);
+    assert.deepEqual(
+      screens.map((s: { id: number }) => s.id),
+      [2, 1],
+    );
   } finally {
     h.cleanup();
   }
@@ -438,10 +466,13 @@ for (const model of ["WBS05", "WBS05S"]) test(`${model} imports local users, ser
     const sid = (await (await h.open()).json() as any).body.sessionid;
     const screen = await h.post("/v2/screen", { sessionid: sid, action: "getbydeviceid" });
     assert.equal(screen.status, 200);
+    const ids = model === "WBS05S" ? [6, 1, 2] : [2, 1];
     assert.deepEqual((await screen.json() as any).body, {
-      device: [], user: [{ userid: 17, screens: [
-        { id: 2, src: 1, embid: 2, rk: 1 }, { id: 1, src: 1, embid: 1, rk: 2 },
-      ] }],
+      device: [],
+      user: [{
+        userid: 17,
+        screens: ids.map((id, i) => ({ id, src: 1, embid: id, rk: i + 1 })),
+      }],
     });
     for (const [path, action, body] of [
       ["/v2/summary", "getforscale", []],
@@ -1018,37 +1049,81 @@ test("WBS06 v127 refreshes only the weight series in the imported summary", asyn
     const other = { u: 18, t1: { v: [72100] } };
     const person = { u: 17, t1: { v: [79500], o: 74000 }, t36: { s: 500 } };
     const captured = { status: 0, body: [other, person] };
-    const screen = { status: 0, body: { user: [
-      { userid: 17, screens: [{ id: 68, src: 1, embid: 6, rk: 2 }] },
-    ] } };
-    await h.db.prepare(
-      `UPDATE scales SET model='WBS06',roster_enabled=0,roster_snapshot=?,
+    const screen = {
+      status: 0,
+      body: {
+        user: [{ userid: 17, screens: [{ id: 68, src: 1, embid: 6, rk: 2 }] }],
+      },
+    };
+    await h.db
+      .prepare(
+        `UPDATE scales SET model='WBS06',roster_enabled=0,roster_snapshot=?,
        summary_response=?,screen_response=? WHERE id=?`,
-    ).bind(JSON.stringify([{ id: 17 }, { id: 18 }]), JSON.stringify(captured),
-           JSON.stringify(screen), h.scaleId).run();
-    const sid = ((await (await h.open("127", "127", "WBS06")).json()) as any).body.sessionid;
+      )
+      .bind(
+        JSON.stringify([{ id: 17 }, { id: 18 }]),
+        JSON.stringify(captured),
+        JSON.stringify(screen),
+        h.scaleId,
+      )
+      .run();
+    const session = async (fw: string) => {
+      const response = await h.open(fw, fw, "WBS06");
+      assert.equal(response.status, 200);
+      return ((await response.json()) as any).body.sessionid as string;
+    };
+    const sid = await session("127");
     const summary = async (sessionid: string) =>
-      (await h.post("/v2/summary", { action: "getforscale", sessionid })).json();
-    h.env.YOW_WBS06_TREND = "1";
+      (
+        await h.post("/v2/summary", { action: "getforscale", sessionid })
+      ).json();
     assert.deepEqual(await summary(sid), captured);
     const start = Math.floor(Date.now() / 1000) - 600;
     for (let i = 0; i < 8; i++) {
-      await h.db.prepare(
-        `INSERT INTO readings(scale_id,user_id,attribution,candidate_ids,attribstatus,
+      await h.db
+        .prepare(
+          `INSERT INTO readings(scale_id,user_id,attribution,candidate_ids,attribstatus,
          meastime,weight_value,weight_unit,measures_json,payload_hash,first_received_at,last_received_at)
          VALUES(?,17,'device','[]',0,?,?,-3,'[]',?,?,?)`,
-      ).bind(h.scaleId, start + i, 80000 + i * 100, String(i), start, start).run();
+        )
+        .bind(h.scaleId, start + i, 80000 + i * 100, String(i), start, start)
+        .run();
     }
-    assert.deepEqual(await summary(sid), { status: 0, body: [other, {
-      ...person, t1: { o: 74000, v: [80700, 80600, 80500, 80400, 80300, 80200, 80100] },
-    }] });
-    assert.deepEqual(await (await h.post("/v2/screen", {
-      action: "getbydeviceid", sessionid: sid,
-    })).json(), screen);
-    assert.deepEqual(await summary(((await (await h.open("126", "126", "WBS06")).json()) as any).body.sessionid), captured);
-    delete h.env.YOW_WBS06_TREND;
-    h.env.YOW_WBS05S_TREND = "1";
-    assert.deepEqual(await summary(sid), captured);
+    assert.deepEqual(await summary(sid), {
+      status: 0,
+      body: [
+        other,
+        {
+          ...person,
+          t1: {
+            o: 74000,
+            v: [80700, 80600, 80500, 80400, 80300, 80200, 80100],
+          },
+        },
+      ],
+    });
+    assert.deepEqual(
+      await (
+        await h.post("/v2/screen", {
+          action: "getbydeviceid",
+          sessionid: sid,
+        })
+      ).json(),
+      screen,
+    );
+    assert.deepEqual(await summary(await session("126")), captured);
+    // Exercise an existing roster member with no imported summary entry.
+    await h.db
+      .prepare("UPDATE scales SET summary_response=? WHERE id=?")
+      .bind(JSON.stringify({ status: 0, body: [other] }), h.scaleId)
+      .run();
+    assert.deepEqual(await summary(sid), {
+      status: 0,
+      body: [
+        other,
+        { u: 17, t1: { v: [80700, 80600, 80500, 80400, 80300, 80200, 80100] } },
+      ],
+    });
   } finally {
     h.cleanup();
   }

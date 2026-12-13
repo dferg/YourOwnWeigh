@@ -9,8 +9,6 @@ interface Env {
   DB: D1Database;
   ALLOW_HTTP_SCALE?: string;
   YOW_BOOTSTRAP_TOKEN?: string;
-  YOW_WBS05S_TREND?: string;
-  YOW_WBS06_TREND?: string;
   ASSETS?: { fetch(request: Request): Promise<Response> };
 }
 
