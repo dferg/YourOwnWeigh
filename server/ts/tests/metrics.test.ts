@@ -90,18 +90,18 @@ async function harness(model = "WBS13") {
       }),
       env,
     );
-  const open = async () => {
+  const open = async (currentfw = "100", app = currentfw) => {
     const challenge = (await (
       await post("/once", { action: "get" })
     ).json()) as any;
-    return post(`/session?appname=${model}&appliver=100`, {
+    return post(`/session?appname=${model}&appliver=${app}`, {
       action: "new",
       auth: MAC,
       hashmethod: "sha256",
       hash: createHash("sha256")
         .update(`${MAC}:${SECRET}:${challenge.body.once}`)
         .digest("hex"),
-      currentfw: "100",
+      currentfw,
     });
   };
   const device = {
@@ -330,6 +330,83 @@ test("numeric named metrics preserve legacy weights and omit missing or segmente
     }),
     { heart_rate_bpm: 72 },
   );
+});
+
+test("WBS05S trend trial scopes history to the roster and firmware to the session", async () => {
+  const h = await harness("WBS05S");
+  try {
+    const session = async (fw: string, app = fw) =>
+      ((await (await h.open(fw, app)).json()) as any).body.sessionid as string;
+    const summary = async (sessionid: string) => {
+      const response = await h.post("/v2/summary", { sessionid, action: "getforscale" });
+      assert.equal(response.status, 200);
+      return ((await response.json()) as any).body;
+    };
+    const screens = async (sessionid: string) => {
+      const response = await h.post("/v2/screen", { sessionid, action: "getbydeviceid" });
+      return ((await response.json()) as any).body.user[0].screens;
+    };
+    const sid = await session("171");
+    const start = Math.floor(Date.now() / 1000) - 100;
+    let serial = 0;
+    const add = async (user: number, offset: number, value: number | null,
+                       unit = -3, quality = "trusted") => {
+      await h.db.prepare(
+        `INSERT INTO readings(scale_id,user_id,attribution,candidate_ids,attribstatus,
+          meastime,time_quality,weight_value,weight_unit,measures_json,payload_hash,
+          first_received_at,last_received_at) VALUES(?,?,'assigned','[]',0,?,?,?,?,'[]',?,?,?)`,
+      ).bind(h.scaleId, user, start + offset, quality, value, value === null ? null : unit,
+             String(++serial), start, start).run();
+    };
+    for (let i = 0; i < 5; i++) await add(17, i, 79000 + i * 100);
+    for (let i = 0; i < 7; i++) await add(18, i, 71000);
+    await add(17, 20, 99000, -3, "untrusted");
+    await add(17, 21, null);
+    await add(17, 22, 999999);
+    await add(17, 3600, 88000);
+    h.env.YOW_WBS05S_TREND = "1";
+    assert.deepEqual(await summary(sid), []);
+    await add(17, 5, 795, -1);
+    assert.deepEqual(await summary(sid), [
+      { u: 17, t1: { v: [79500, 79400, 79300, 79200, 79100, 79000] } },
+    ]);
+    await add(17, 6, 7960, -2);
+    await add(17, 6, 80, 0);
+    await add(17, 7, 80000);
+    const old = await session("100");
+    const ambiguous = await session("171", "100");
+    assert.deepEqual(await summary(old), []);
+    assert.deepEqual(await summary(ambiguous), []);
+    assert.deepEqual(await summary(sid), [
+      { u: 17, t1: { v: [80000, 80000, 79600, 79500, 79400, 79300, 79200] } },
+    ]);
+    const base = await screens(old);
+    assert.equal(base.length, 2);
+    assert.deepEqual(await screens(sid), [...base, { id: 6, src: 1, embid: 6, rk: 3 }]);
+    await h.db.prepare("INSERT INTO scale_users(scale_id,user_id,rank) VALUES(?,18,2)")
+      .bind(h.scaleId).run();
+    const both = await summary(sid);
+    assert.equal(both.length, 2);
+    assert.deepEqual(both[1], { u: 18, t1: { v: Array(7).fill(71000) } });
+    delete h.env.YOW_WBS05S_TREND;
+    assert.deepEqual(await summary(sid), []);
+    assert.deepEqual(await screens(sid), base);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("the trend trial leaves WBS05 unchanged even when it reports 171", async () => {
+  const h = await harness("WBS05");
+  try {
+    h.env.YOW_WBS05S_TREND = "1";
+    const sessionid = ((await (await h.open("171")).json()) as any).body.sessionid;
+    const response = await h.post("/v2/screen", { sessionid, action: "getbydeviceid" });
+    const screens = ((await response.json()) as any).body.user[0].screens;
+    assert.deepEqual(screens.map((s: { id: number }) => s.id), [2, 1]);
+  } finally {
+    h.cleanup();
+  }
 });
 
 // WBS05S is the same Body+ product, so it shares WBS05's server branches. Real
