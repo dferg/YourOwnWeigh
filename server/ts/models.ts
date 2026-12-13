@@ -23,6 +23,8 @@ export interface ScaleModel {
   bootloader: number;
   /** Firmware versions accepted at enrollment. */
   enrolledFirmware: readonly number[];
+  /** Session versions verified with newest-first, seven-point weight history. */
+  trendFirmware?: readonly number[];
   /** Owner-firmware versions that enable server write (http-only for classic). */
   ownerFirmware: readonly number[];
   hostnameLimit: number;

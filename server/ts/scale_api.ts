@@ -624,13 +624,15 @@ async function newSession(
 
   const token = randomHex(12);
   const timestamp = now();
+  const reportedVersion = sessionFirmware(params, scale.model);
   const issued = env.DB.prepare(
-    "INSERT INTO device_sessions(token,scale_id,expires_at) " +
-      "SELECT ?,?,? FROM challenges WHERE nonce=? AND consumed_at IS NULL AND issued_at>=?",
+    "INSERT INTO device_sessions(token,scale_id,expires_at,firmware_version) " +
+      "SELECT ?,?,?,? FROM challenges WHERE nonce=? AND consumed_at IS NULL AND issued_at>=?",
   ).bind(
     token,
     scale.id,
     timestamp + SESSION_TTL,
+    reportedVersion,
     matched,
     timestamp - NONCE_TTL,
   );
@@ -655,7 +657,6 @@ async function newSession(
       ).bind(battery, scale.id, token),
     );
   }
-  const reportedVersion = sessionFirmware(params, scale.model);
   if (reportedVersion !== null) {
     statements.push(
       firmwareObservation(
@@ -742,20 +743,51 @@ async function session(
   return error(400, "unsupported action");
 }
 
+type DeviceSession = ScaleRow & { session_firmware: number | null };
+
 async function requireDeviceSession(
   env: ScaleEnv,
   params: URLSearchParams,
   endpoint: string,
-): Promise<ScaleRow | null> {
+): Promise<DeviceSession | null> {
   const token = params.get("sessionid") ?? "";
   if (!SID_RE.test(token)) return null;
   const scale = await env.DB.prepare(
-    "SELECT s.* FROM device_sessions ds JOIN scales s ON s.id=ds.scale_id " +
+    "SELECT s.*,ds.firmware_version AS session_firmware FROM device_sessions ds " +
+      "JOIN scales s ON s.id=ds.scale_id " +
       "WHERE ds.token=? AND ds.deleted_at IS NULL AND ds.expires_at>?",
   )
     .bind(token, now())
-    .first<ScaleRow>();
+    .first<DeviceSession>();
   return scale;
+}
+
+/** The scale appears to reverse the first seven weights in grams and
+ * append the next local reading. Six prior readings fill the graph after
+ * that shift. Leave shorter histories alone to avoid clearing local data. */
+async function trendSummary(env: ScaleEnv, scale: ScaleRow) {
+  const users = (await rosterEntries(env, scale, false)).flatMap(
+    ({ userId }) => (userId === null ? [] : [userId]),
+  );
+  if (!users.length) return [];
+  // As with recognition weight, history follows the person across scales.
+  const latest = env.DB.prepare(
+    `SELECT ROUND(weight_value * CAST('1e' || (weight_unit + 3) AS REAL)) AS grams
+       FROM readings
+      WHERE user_id=? AND time_quality='trusted'
+        AND meastime BETWEEN 946684800 AND ?
+        AND weight_unit BETWEEN -12 AND 12
+        AND weight_value * CAST('1e' || weight_unit AS REAL) BETWEEN 2 AND 500
+      ORDER BY meastime DESC, id DESC LIMIT 7`,
+  );
+  const until = now();
+  const histories = await env.DB.batch<{ grams: number }>(
+    users.map((id) => latest.bind(id, until)),
+  );
+  return histories.flatMap(({ results }, index) => {
+    const v = results.map(({ grams }) => grams);
+    return v.length >= 6 ? [{ u: users[index], t1: { v } }] : [];
+  });
 }
 
 async function fixture(
@@ -768,7 +800,11 @@ async function fixture(
     return error(400, "unsupported action");
   const scale = await requireDeviceSession(env, params, endpoint);
   if (!scale) return error(403, "invalid session");
-  if (scaleModel(scale.model)?.localRoster || scale.model === "WBS04") {
+  const model = scaleModel(scale.model);
+  const liveTrend =
+    scale.session_firmware !== null &&
+    model?.trendFirmware?.includes(scale.session_firmware);
+  if (model?.localRoster || scale.model === "WBS04") {
     // Build display settings from this model's roster screen IDs. Body Cardio
     // preserves imported screen selections; local rosters supply their own.
     if (endpoint === "weather") {
