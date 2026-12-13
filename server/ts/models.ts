@@ -43,6 +43,7 @@ export interface ScaleModel {
 
 export const SCALE_MODELS: Record<string, ScaleModel> = {
   WBS06: {
+    trendFirmware: [127],
     transport: "ble",
     hash: "sha256",
     hashParam: { name: "hashmethod", value: "sha256" },

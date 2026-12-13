@@ -859,8 +859,23 @@ async function fixture(
       503,
     );
   }
+  let payload = raw;
+  if (endpoint === "summary" && liveTrend && scale.roster_snapshot) {
+    // Keep the imported screen list and all unrelated summary fields.
+    // A person with fewer than six readings keeps their imported history.
+    const history = await trendSummary(env, scale);
+    if (history.length) {
+      const summary = JSON.parse(raw);
+      for (const { u, t1 } of history) {
+        const person = summary.body.find((item: { u: number }) => item?.u === u);
+        if (person) person.t1 = { ...person.t1, ...t1 };
+        else summary.body.push({ u, t1 });
+      }
+      payload = JSON.stringify(summary);
+    }
+  }
   await audit(env.DB, scale.id, endpoint, "served").run();
-  return new Response(raw, {
+  return new Response(payload, {
     headers: {
       "Content-Type": "application/json",
       "Cache-Control": "no-store",
