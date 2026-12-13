@@ -23,6 +23,8 @@ export interface ScaleModel {
   bootloader: number;
   /** Firmware versions accepted at enrollment. */
   enrolledFirmware: readonly number[];
+  /** Experimental seven-point summary, pending verification on a scale. */
+  trendTrialFirmware?: number;
   /** Owner-firmware versions that enable server write (http-only for classic). */
   ownerFirmware: readonly number[];
   hostnameLimit: number;
@@ -116,6 +118,7 @@ export const SCALE_MODELS: Record<string, ScaleModel> = {
     screens: null,
   },
   WBS05S: {
+    trendTrialFirmware: 171,
     // Later Body+ hardware (bootloader 8), own container, same "Body+"
     // advertised name as WBS05. v100 adds a WPP owner-write (command 0x170): the
     // injected handler writes the host into DBLIB item 2, which the stock URL

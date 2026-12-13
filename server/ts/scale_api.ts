@@ -20,12 +20,14 @@ import { queueReadingWebhook, type WebhookEnv } from "./webhooks.ts";
 import { queueReadingPush, type PushEnv } from "./push.ts";
 
 interface ScaleEnv extends WebhookEnv, PushEnv {
+  YOW_WBS05S_TREND?: string;
   DB: D1Database;
 }
 
 type ScaleRow = {
   id: number;
   model: string;
+  session_firmware?: number | null;
   mac: string;
   secret: string;
   settings_ready: number;
@@ -753,12 +755,40 @@ async function requireDeviceSession(
   const token = params.get("sessionid") ?? "";
   if (!SID_RE.test(token)) return null;
   const scale = await env.DB.prepare(
-    "SELECT s.* FROM device_sessions ds JOIN scales s ON s.id=ds.scale_id " +
+    "SELECT s.*,ds.firmware_version AS session_firmware FROM device_sessions ds JOIN scales s ON s.id=ds.scale_id " +
       "WHERE ds.token=? AND ds.deleted_at IS NULL AND ds.expires_at>?",
   )
     .bind(token, now())
     .first<ScaleRow>();
   return scale;
+}
+
+/** In v171 emulation the scale consumes seven weights in grams in reverse
+ * order, then shifts in the next local weigh-in. Six prior readings fill
+ * the graph after that shift. Omit shorter histories to keep local data. */
+async function trendSummary(env: ScaleEnv, scale: ScaleRow) {
+  const users = (await rosterEntries(env, scale, false)).flatMap(
+    ({ userId }) => userId === null ? [] : [userId],
+  );
+  if (!users.length) return [];
+  // As with recognition weight, history follows the person across scales.
+  const latest = env.DB.prepare(
+    `SELECT ROUND(weight_value * CAST('1e' || (weight_unit + 3) AS REAL)) AS grams
+       FROM readings
+      WHERE user_id=? AND time_quality='trusted'
+        AND meastime BETWEEN 946684800 AND ?
+        AND weight_unit BETWEEN -12 AND 12
+        AND weight_value * CAST('1e' || weight_unit AS REAL) BETWEEN 2 AND 500
+      ORDER BY meastime DESC, id DESC LIMIT 7`,
+  );
+  const until = now();
+  const histories = await env.DB.batch<{ grams: number }>(
+    users.map((id) => latest.bind(id, until)),
+  );
+  return histories.flatMap(({ results }, index) => {
+    const v = results.map(({ grams }) => grams);
+    return v.length >= 6 ? [{ u: users[index], t1: { v } }] : [];
+  });
 }
 
 async function fixture(
@@ -778,7 +808,13 @@ async function fixture(
       await audit(env.DB, scale.id, endpoint, "suppressed").run();
       return json({ status: 0, body: isBodyPlus(scale.model) ? { series: [] } : {} });
     }
-    let body: object = endpoint === "summary" ? [] : {};
+    const trendTrial =
+      env.YOW_WBS05S_TREND === "1" &&
+      scale.session_firmware != null &&
+      scale.session_firmware === scaleModel(scale.model)?.trendTrialFirmware;
+    let body: object = [];
+    if (endpoint === "summary" && trendTrial)
+      body = await trendSummary(env, scale);
     if (endpoint === "screen") {
       const users = (await roster(env, scale)) as Array<{
         id: number;
@@ -786,19 +822,20 @@ async function fixture(
       }>;
       body = {
         device: [],
-        user: users.map((u) => ({
-          userid: u.id,
-          // A missing or malformed `cs` (older snapshot, manual edit or
-          // restored backup) falls back to the weight screen instead of
-          // failing every screen request. An explicit empty selection (the
-          // user turned every screen off) is preserved as-is.
-          screens: (screenIds(u.cs) ?? [2]).map((id, i) => ({
-            id,
-            src: 1,
-            embid: id,
-            rk: i + 1,
-          })),
-        })),
+        user: users.map((u) => {
+          // Preserve an explicitly empty selection and existing screen order.
+          const ids = screenIds(u.cs) ?? [2];
+          if (trendTrial && ids.length && !ids.includes(6)) ids.push(6);
+          return {
+            userid: u.id,
+            screens: ids.map((id, i) => ({
+              id,
+              src: 1,
+              embid: id,
+              rk: i + 1,
+            })),
+          };
+        }),
       };
     }
     await audit(env.DB, scale.id, endpoint, "served").run();
