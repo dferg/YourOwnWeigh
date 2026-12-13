@@ -17,8 +17,9 @@ import {
   sessionFirmware,
 } from "./firmware_observation.ts";
 import { queueReadingWebhook, type WebhookEnv } from "./webhooks.ts";
+import { queueReadingPush, type PushEnv } from "./push.ts";
 
-interface ScaleEnv extends WebhookEnv {
+interface ScaleEnv extends WebhookEnv, PushEnv {
   DB: D1Database;
 }
 
@@ -1204,9 +1205,10 @@ async function measure(
   if (userId !== null)
     statements.push(refreshRecognitionWeight(env.DB, userId));
   await env.DB.batch(statements);
-  // After the commit, and never awaited: a slow or failing receiver must not
-  // delay the scale or make it resend stored readings.
+  // After the commit, and never awaited: a slow or failing receiver (webhook)
+  // or push delivery must not delay the scale or make it resend stored readings.
   queueReadingWebhook(env, "reading.created", "payload_hash", created);
+  queueReadingPush(env, "payload_hash", created);
   if (scaleModel(scale.model)?.classicGates) {
     return json({
       status: 0,

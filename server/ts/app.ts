@@ -48,6 +48,13 @@ import {
   type WebhookEnv,
 } from "./webhooks.ts";
 import {
+  queueReadingPush,
+  registerDevice,
+  removeDevices,
+  validDevice,
+  type PushEnv,
+} from "./push.ts";
+import {
   dashboardPage,
   escapeHtml,
   layout,
@@ -71,9 +78,12 @@ export interface AppEnv {
   YOW_BOOTSTRAP_TOKEN?: string;
   captureWithings?: (scale: Row) => Promise<string>;
   lookupFirmwareOffer?: (identity: Row) => Promise<Row>;
-  /** Keeps reading-webhook deliveries alive after the response (Workers). */
+  /** Keeps webhook deliveries and the push wake-up alive after the response. */
   waitUntil?: WebhookEnv["waitUntil"];
   webhookFetch?: WebhookEnv["webhookFetch"];
+  /** Optional Apple push wake-up for native Readings API clients. */
+  apns?: PushEnv["apns"];
+  apnsSend?: PushEnv["apnsSend"];
 }
 const SCALE_PATHS = new Set([
   "/once",
@@ -1028,6 +1038,32 @@ async function resolveApiUser(
     );
   return matches[0] ?? json({ error: "Unknown user" }, 404);
 }
+async function pushDeviceApi(
+  env: AppEnv,
+  request: Request,
+  userRef: string,
+  token: string,
+): Promise<Response> {
+  const db = env.DB;
+  if (!(await readingsAuthorized(db, request))) return readingsUnauthorized();
+  const user = await resolveApiUser(db, userRef);
+  if (user instanceof Response) return user;
+  if (request.method === "DELETE") {
+    await removeDevices(db, [token]);
+    return json({ push: "removed" });
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse((await request.text()).slice(0, 1024));
+  } catch {
+    return json({ error: "invalid device" }, 400);
+  }
+  const device = validDevice(token, user.id, body);
+  if (!device) return json({ error: "invalid device" }, 400);
+  await registerDevice(db, device);
+  // "unavailable": stored, but this server has no APNs key and sends nothing.
+  return json({ push: env.apns ? "enabled" : "unavailable" });
+}
 async function readingsApi(
   db: D1Database,
   request: Request,
@@ -1639,6 +1675,12 @@ export async function handleApp(
   );
   if (api && method === "GET")
     return readingsApi(db, request, url, api[1], api[2] === "readings");
+  const pushDevice =
+    /^\/api\/users\/(\d+|[A-Za-z]{3})\/push-devices\/([0-9a-f]{64,200})$/.exec(
+      path,
+    );
+  if (pushDevice && (method === "PUT" || method === "DELETE"))
+    return pushDeviceApi(env, request, pushDevice[1], pushDevice[2]);
   const healthSync =
     /^\/api\/users\/(\d+|[A-Za-z]{3})\/health-sync\/(next|ack)$/.exec(path);
   if (
@@ -1823,6 +1865,7 @@ export async function handleApp(
       cookie,
       env.YOW_BOOTSTRAP_TOKEN,
       env.captureWithings,
+      env,
       env,
     );
   }
@@ -2133,6 +2176,7 @@ async function browserPost(
   bootstrapToken?: string,
   captureWithings?: (scale: Row) => Promise<string>,
   webhooks: WebhookEnv = { DB: db },
+  push: PushEnv = { DB: db },
 ): Promise<Response> {
   const go = (location: string, message = "", replacement = cookie) =>
     redirect(location, message, replacement);
@@ -2895,6 +2939,7 @@ async function browserPost(
         throw new Error("Reading is missing or already assigned");
       await queueRosterEdits(db);
       queueReadingWebhook(webhooks, "reading.assigned", "id", [id]);
+      queueReadingPush(push, "id", [id]);
       return go("/readings", "Reading assigned");
     }
     const readingNameScaleUser = /^\/readings\/(\d+)\/name-scale-user$/.exec(
