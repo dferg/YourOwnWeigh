@@ -823,9 +823,11 @@ async function fixture(
       body = {
         device: [],
         user: users.map((u) => {
-          // Preserve an explicitly empty selection and existing screen order.
+          // Reverse BMI and body fat in the trial so the screen order tells
+          // us whether the scale applied this list even if it skips trend.
           const ids = screenIds(u.cs) ?? [2];
-          if (trendTrial && ids.length && !ids.includes(6)) ids.push(6);
+          if (trendTrial && ids.length && !ids.includes(6))
+            ids.reverse().unshift(6);
           return {
             userid: u.id,
             screens: ids.map((id, i) => ({

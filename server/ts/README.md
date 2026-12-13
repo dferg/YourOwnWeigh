@@ -15,10 +15,10 @@ Run `npm run server:typecheck`, `npm run worker:typecheck` and `npm run server:t
 
 Migrations are under `server/migrations/`, shared by SQLite/D1. Keep schema changes covered by transaction and backup tests.
 
-## WBS05S v171 weight trend trial
+## WBS05S owner firmware weight trend trial
 
 This opt-in trial needs hardware verification. Set `YOW_WBS05S_TREND=1` in the server environment and restart it. For Docker Compose, use a build containing this change and set the variable in the service's env file. For Workers, apply migration 0014 to D1 before deploying and set the variable as a string. Local SQLite migrates on startup.
 
-Only authenticated WBS05S sessions reporting firmware 171 receive trend screen 6. The summary includes each active roster member with at least six trusted weights, using up to seven readings from that person across scales, newest first. Shorter histories are omitted so the scale can retain local points.
+Only authenticated WBS05S sessions reporting owner firmware 100 (based on stock 171) receive trend screen 6. The trial requests trend first, then body fat when available, then BMI. Body fat appearing before BMI indicates that the scale applied the trial order. The summary includes each active roster member with at least six trusted weights, using up to seven readings from that person across scales, newest first. Shorter histories are omitted so the scale can retain local points.
 
 To check the trial, let the scale sync, then record two consecutive assigned weigh-ins. Compare the second displayed change with the difference between the two weights rounded individually to tenths of a kilogram. Record the device-reported model, firmware, units, times, and whether the graph appeared. Queued uploads can affect the comparison. Unset the variable and restart to restore the previous server responses.

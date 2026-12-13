@@ -382,7 +382,11 @@ test("WBS05S trend trial scopes history to the roster and firmware to the sessio
     ]);
     const base = await screens(old);
     assert.equal(base.length, 2);
-    assert.deepEqual(await screens(sid), [...base, { id: 6, src: 1, embid: 6, rk: 3 }]);
+    assert.deepEqual(await screens(sid), [
+      { id: 6, src: 1, embid: 6, rk: 1 },
+      { id: 1, src: 1, embid: 1, rk: 2 },
+      { id: 2, src: 1, embid: 2, rk: 3 },
+    ]);
     await h.db.prepare("INSERT INTO scale_users(scale_id,user_id,rank) VALUES(?,18,2)")
       .bind(h.scaleId).run();
     const both = await summary(sid);
@@ -396,11 +400,11 @@ test("WBS05S trend trial scopes history to the roster and firmware to the sessio
   }
 });
 
-test("the trend trial leaves WBS05 unchanged even when it reports 171", async () => {
+test("the trend trial leaves WBS05 unchanged even when it reports 100", async () => {
   const h = await harness("WBS05");
   try {
     h.env.YOW_WBS05S_TREND = "1";
-    const sessionid = ((await (await h.open("171")).json()) as any).body.sessionid;
+    const sessionid = ((await (await h.open("100")).json()) as any).body.sessionid;
     const response = await h.post("/v2/screen", { sessionid, action: "getbydeviceid" });
     const screens = ((await response.json()) as any).body.user[0].screens;
     assert.deepEqual(screens.map((s: { id: number }) => s.id), [2, 1]);
