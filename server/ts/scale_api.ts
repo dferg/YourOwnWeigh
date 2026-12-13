@@ -21,6 +21,7 @@ import { queueReadingPush, type PushEnv } from "./push.ts";
 
 interface ScaleEnv extends WebhookEnv, PushEnv {
   YOW_WBS05S_TREND?: string;
+  YOW_WBS06_TREND?: string;
   DB: D1Database;
 }
 
@@ -763,7 +764,7 @@ async function requireDeviceSession(
   return scale;
 }
 
-/** In v171 emulation the scale consumes seven weights in grams in reverse
+/** In WBS05S and WBS06 emulation the scale consumes seven weights in reverse
  * order, then shifts in the next local weigh-in. Six prior readings fill
  * the graph after that shift. Omit shorter histories to keep local data. */
 async function trendSummary(env: ScaleEnv, scale: ScaleRow) {
@@ -801,6 +802,9 @@ async function fixture(
     return error(400, "unsupported action");
   const scale = await requireDeviceSession(env, params, endpoint);
   if (!scale) return error(403, "invalid session");
+  const trial = scaleModel(scale.model)?.trendTrial;
+  const trendTrial = trial && env[trial.flag] === "1" &&
+    scale.session_firmware === trial.firmware;
   if (scaleModel(scale.model)?.localRoster || scale.model === "WBS04") {
     // Build display settings from this model's roster screen IDs. Body Cardio
     // preserves imported screen selections; local rosters supply their own.
@@ -808,10 +812,6 @@ async function fixture(
       await audit(env.DB, scale.id, endpoint, "suppressed").run();
       return json({ status: 0, body: isBodyPlus(scale.model) ? { series: [] } : {} });
     }
-    const trendTrial =
-      env.YOW_WBS05S_TREND === "1" &&
-      scale.session_firmware != null &&
-      scale.session_firmware === scaleModel(scale.model)?.trendTrialFirmware;
     let body: object = [];
     if (endpoint === "summary" && trendTrial)
       body = await trendSummary(env, scale);
@@ -866,6 +866,20 @@ async function fixture(
     );
   }
   await audit(env.DB, scale.id, endpoint, "served").run();
+  if (endpoint === "summary" && trendTrial && scale.roster_snapshot) {
+    // The imported screen list already includes trend. Keep the captured
+    // steps, goals and people without enough local history intact.
+    const history = await trendSummary(env, scale);
+    if (history.length) {
+      const summary = JSON.parse(raw);
+      for (const { u, t1 } of history) {
+        const person = summary.body.find((item: { u: number }) => item?.u === u);
+        if (person) person.t1 = { ...person.t1, ...t1 };
+        else summary.body.push({ u, t1 });
+      }
+      return json(summary);
+    }
+  }
   return new Response(raw, {
     headers: {
       "Content-Type": "application/json",

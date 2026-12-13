@@ -22,3 +22,7 @@ This opt-in trial needs hardware verification. Set `YOW_WBS05S_TREND=1` in the s
 Only authenticated WBS05S sessions reporting owner firmware 100 (based on stock 171) receive trend screen 6. The trial requests trend first, then body fat when available, then BMI. Body fat appearing before BMI indicates that the scale applied the trial order. The summary includes each active roster member with at least six trusted weights, using up to seven readings from that person across scales, newest first. Shorter histories are omitted so the scale can retain local points.
 
 To check the trial, let the scale sync, then record two consecutive assigned weigh-ins. Compare the second displayed change with the difference between the two weights rounded individually to tenths of a kilogram. Record the device-reported model, firmware, units, times, and whether the graph appeared. Queued uploads can affect the comparison. Unset the variable and restart to restore the previous server responses.
+
+## WBS06 owner firmware weight trend trial
+
+Set `YOW_WBS06_TREND=1` for sessions reporting firmware 127. This independent trial keeps the imported screen list, which should already include embedded trend screen 6. It updates only the weight series for roster members with at least six eligible readings, using the same newest-first history as the WBS05S trial. The saved import remains unchanged. Unset the variable to resume serving the original summary.

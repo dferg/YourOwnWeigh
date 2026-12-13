@@ -77,6 +77,7 @@ export interface AppEnv {
   ALLOW_HTTP_SCALE?: boolean;
   YOW_BOOTSTRAP_TOKEN?: string;
   YOW_WBS05S_TREND?: string;
+  YOW_WBS06_TREND?: string;
   captureWithings?: (scale: Row) => Promise<string>;
   lookupFirmwareOffer?: (identity: Row) => Promise<Row>;
   /** Keeps webhook deliveries and the push wake-up alive after the response. */

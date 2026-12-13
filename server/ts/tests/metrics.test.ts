@@ -90,11 +90,11 @@ async function harness(model = "WBS13") {
       }),
       env,
     );
-  const open = async (currentfw = "100", app = currentfw) => {
+  const open = async (currentfw = "100", app = currentfw, appName = model) => {
     const challenge = (await (
       await post("/once", { action: "get" })
     ).json()) as any;
-    return post(`/session?appname=${model}&appliver=${app}`, {
+    return post(`/session?appname=${appName}&appliver=${app}`, {
       action: "new",
       auth: MAC,
       hashmethod: "sha256",
@@ -1010,4 +1010,46 @@ test("vascular age 0 is no reading, other zero values stay", () => {
   assert.equal(hasValue({ type: 155, value: 0 }), false);
   assert.equal(hasValue({ type: 155, value: 30 }), true);
   assert.equal(hasValue({ type: 170, value: 0 }), true);
+});
+
+test("WBS06 v127 refreshes only the weight series in the imported summary", async () => {
+  const h = await harness();
+  try {
+    const other = { u: 18, t1: { v: [72100] } };
+    const person = { u: 17, t1: { v: [79500], o: 74000 }, t36: { s: 500 } };
+    const captured = { status: 0, body: [other, person] };
+    const screen = { status: 0, body: { user: [
+      { userid: 17, screens: [{ id: 68, src: 1, embid: 6, rk: 2 }] },
+    ] } };
+    await h.db.prepare(
+      `UPDATE scales SET model='WBS06',roster_enabled=0,roster_snapshot=?,
+       summary_response=?,screen_response=? WHERE id=?`,
+    ).bind(JSON.stringify([{ id: 17 }, { id: 18 }]), JSON.stringify(captured),
+           JSON.stringify(screen), h.scaleId).run();
+    const sid = ((await (await h.open("127", "127", "WBS06")).json()) as any).body.sessionid;
+    const summary = async (sessionid: string) =>
+      (await h.post("/v2/summary", { action: "getforscale", sessionid })).json();
+    h.env.YOW_WBS06_TREND = "1";
+    assert.deepEqual(await summary(sid), captured);
+    const start = Math.floor(Date.now() / 1000) - 600;
+    for (let i = 0; i < 8; i++) {
+      await h.db.prepare(
+        `INSERT INTO readings(scale_id,user_id,attribution,candidate_ids,attribstatus,
+         meastime,weight_value,weight_unit,measures_json,payload_hash,first_received_at,last_received_at)
+         VALUES(?,17,'device','[]',0,?,?,-3,'[]',?,?,?)`,
+      ).bind(h.scaleId, start + i, 80000 + i * 100, String(i), start, start).run();
+    }
+    assert.deepEqual(await summary(sid), { status: 0, body: [other, {
+      ...person, t1: { o: 74000, v: [80700, 80600, 80500, 80400, 80300, 80200, 80100] },
+    }] });
+    assert.deepEqual(await (await h.post("/v2/screen", {
+      action: "getbydeviceid", sessionid: sid,
+    })).json(), screen);
+    assert.deepEqual(await summary(((await (await h.open("126", "126", "WBS06")).json()) as any).body.sessionid), captured);
+    delete h.env.YOW_WBS06_TREND;
+    h.env.YOW_WBS05S_TREND = "1";
+    assert.deepEqual(await summary(sid), captured);
+  } finally {
+    h.cleanup();
+  }
 });

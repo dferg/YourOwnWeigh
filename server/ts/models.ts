@@ -24,7 +24,7 @@ export interface ScaleModel {
   /** Firmware versions accepted at enrollment. */
   enrolledFirmware: readonly number[];
   /** Experimental seven-point summary, pending verification on a scale. */
-  trendTrialFirmware?: number;
+  trendTrial?: { firmware: number; flag: "YOW_WBS05S_TREND" | "YOW_WBS06_TREND" };
   /** Owner-firmware versions that enable server write (http-only for classic). */
   ownerFirmware: readonly number[];
   hostnameLimit: number;
@@ -43,6 +43,7 @@ export interface ScaleModel {
 
 export const SCALE_MODELS: Record<string, ScaleModel> = {
   WBS06: {
+    trendTrial: { firmware: 127, flag: "YOW_WBS06_TREND" },
     transport: "ble",
     hash: "sha256",
     hashParam: { name: "hashmethod", value: "sha256" },
@@ -121,7 +122,7 @@ export const SCALE_MODELS: Record<string, ScaleModel> = {
     // The YOW owner build reports currentfw=100 at session open (see
     // ownerFirmware below), so the trend trial must gate on 100, not the stock
     // app version 171 that the summary layout was reverse-engineered from.
-    trendTrialFirmware: 100,
+    trendTrial: { firmware: 100, flag: "YOW_WBS05S_TREND" },
     // Later Body+ hardware (bootloader 8), own container, same "Body+"
     // advertised name as WBS05. v100 adds a WPP owner-write (command 0x170): the
     // injected handler writes the host into DBLIB item 2, which the stock URL
