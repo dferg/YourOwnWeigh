@@ -811,7 +811,9 @@ async function fixture(
       await audit(env.DB, scale.id, endpoint, "suppressed").run();
       return json({ status: 0, body: isBodyPlus(scale.model) ? { series: [] } : {} });
     }
-    let body: object = endpoint === "summary" ? [] : {};
+    let body: object = [];
+    if (endpoint === "summary" && liveTrend)
+      body = await trendSummary(env, scale);
     if (endpoint === "screen") {
       const users = (await roster(env, scale)) as Array<{
         id: number;
@@ -819,19 +821,24 @@ async function fixture(
       }>;
       body = {
         device: [],
-        user: users.map((u) => ({
-          userid: u.id,
-          // A missing or malformed `cs` (older snapshot, manual edit or
-          // restored backup) falls back to the weight screen instead of
-          // failing every screen request. An explicit empty selection (the
-          // user turned every screen off) is preserved as-is.
-          screens: (screenIds(u.cs) ?? [2]).map((id, i) => ({
-            id,
-            src: 1,
-            embid: id,
-            rk: i + 1,
-          })),
-        })),
+        user: users.map((u) => {
+          // WBS05S v100 displayed trend, body fat (when enabled), then BMI.
+          // Preserve explicit empty selections and the original roster.
+          const ids = screenIds(u.cs) ?? [2];
+          if (liveTrend && ids.length && !ids.includes(6)) {
+            ids.reverse();
+            ids.unshift(6);
+          }
+          return {
+            userid: u.id,
+            screens: ids.map((id, i) => ({
+              id,
+              src: 1,
+              embid: id,
+              rk: i + 1,
+            })),
+          };
+        }),
       };
     }
     await audit(env.DB, scale.id, endpoint, "served").run();
