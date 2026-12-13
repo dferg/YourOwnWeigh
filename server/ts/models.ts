@@ -118,7 +118,10 @@ export const SCALE_MODELS: Record<string, ScaleModel> = {
     screens: null,
   },
   WBS05S: {
-    trendTrialFirmware: 171,
+    // The YOW owner build reports currentfw=100 at session open (see
+    // ownerFirmware below), so the trend trial must gate on 100, not the stock
+    // app version 171 that the summary layout was reverse-engineered from.
+    trendTrialFirmware: 100,
     // Later Body+ hardware (bootloader 8), own container, same "Body+"
     // advertised name as WBS05. v100 adds a WPP owner-write (command 0x170): the
     // injected handler writes the host into DBLIB item 2, which the stock URL

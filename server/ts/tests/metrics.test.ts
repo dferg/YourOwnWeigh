@@ -346,7 +346,7 @@ test("WBS05S trend trial scopes history to the roster and firmware to the sessio
       const response = await h.post("/v2/screen", { sessionid, action: "getbydeviceid" });
       return ((await response.json()) as any).body.user[0].screens;
     };
-    const sid = await session("171");
+    const sid = await session("100");
     const start = Math.floor(Date.now() / 1000) - 100;
     let serial = 0;
     const add = async (user: number, offset: number, value: number | null,
@@ -373,7 +373,7 @@ test("WBS05S trend trial scopes history to the roster and firmware to the sessio
     await add(17, 6, 7960, -2);
     await add(17, 6, 80, 0);
     await add(17, 7, 80000);
-    const old = await session("100");
+    const old = await session("171");
     const ambiguous = await session("171", "100");
     assert.deepEqual(await summary(old), []);
     assert.deepEqual(await summary(ambiguous), []);
