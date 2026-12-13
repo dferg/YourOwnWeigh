@@ -894,9 +894,11 @@ async function screenChoiceUpdates(
   }
   return statements;
 }
+const LB_PER_KG = 2.2046226218487757;
 function parsedUser(
   form: FormData,
   measurementUnit = "cm",
+  weightUnit = "kg",
 ): {
   name: string;
   short: string;
@@ -920,7 +922,19 @@ function parsedUser(
   const dob = formText(form, "birth_date") || null;
   const age = dob ? dateAge(dob) : formNumber(form, "age_years");
   const sex = formInteger(form, "sex");
-  const weight = formNumber(form, "reference_weight_kg");
+  // The recognition weight is always stored in kilograms.
+  let weight: number;
+  if (weightUnit === "lb") {
+    weight = formNumber(form, "reference_weight_lb") / LB_PER_KG;
+  } else if (weightUnit === "st") {
+    const pounds =
+      formNumber(form, "reference_weight_st") * 14 +
+      formNumber(form, "reference_weight_lb");
+    weight = pounds / LB_PER_KG;
+  } else {
+    weight = formNumber(form, "reference_weight_kg");
+  }
+  if (Number.isFinite(weight)) weight = Math.round(weight * 100) / 100;
   const scales = form.getAll("scales").map((value) => Number(value));
   if (
     !name ||
@@ -932,6 +946,7 @@ function parsedUser(
     age < 1 ||
     age > 120 ||
     ![0, 1].includes(sex) ||
+    !Number.isFinite(weight) ||
     weight < 2 ||
     weight > 500 ||
     scales.some((id) => !Number.isInteger(id) || id < 1)
@@ -2137,6 +2152,7 @@ export async function handleApp(
         memberships,
         csrf,
         (await setting(db, "display_measurement_unit")) ?? "cm",
+        (await setting(db, "display_weight_unit")) ?? "kg",
         preview,
         env.captureWithings ? "verified-tls" : undefined,
         scales.some((scale) => scale.id === importScaleId)
@@ -2785,6 +2801,7 @@ async function browserPost(
       const user = parsedUser(
         form,
         (await setting(db, "display_measurement_unit")) ?? "cm",
+        (await setting(db, "display_weight_unit")) ?? "kg",
       );
       const highest = await one<{ id: number }>(
         db,
@@ -2918,6 +2935,7 @@ async function browserPost(
       const user = parsedUser(
         form,
         (await setting(db, "display_measurement_unit")) ?? "cm",
+        (await setting(db, "display_weight_unit")) ?? "kg",
       );
       const memberships = await updateMemberships(db, id, user.scales);
       const screens = await screenChoiceUpdates(db, id, form, user.scales);
@@ -2995,6 +3013,7 @@ async function browserPost(
         : parsedUser(
             form,
             (await setting(db, "display_measurement_unit")) ?? "cm",
+            (await setting(db, "display_weight_unit")) ?? "kg",
           );
       // Keep every existing membership; naming a scale user from a second
       // scale's backlog must not remove them from the first scale. Scales
